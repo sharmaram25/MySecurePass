@@ -25,6 +25,30 @@ data class CardData(
 @Serializable
 enum class WifiSecurity { WPA, WEP, NONE }
 
+/**
+ * A WebAuthn discoverable credential (passkey) using ES256 (ECDSA P-256 / SHA-256).
+ *
+ * The private key lives inside the encrypted vault (like a password), so it is covered by the same
+ * Argon2id + AES-256-GCM + Keystore layers and travels in encrypted backups.
+ */
+@Serializable
+data class Passkey(
+    /** base64url credential ID (16 random bytes). */
+    val credentialId: String,
+    val rpId: String,
+    val rpName: String = "",
+    /** base64url user handle (the relying party's `user.id`). */
+    val userHandle: String,
+    val userName: String = "",
+    val userDisplayName: String = "",
+    /** base64url PKCS#8 encoding of the EC P-256 private key. Secret. */
+    val privateKey: String,
+    val createdAt: Long,
+    val lastUsedAt: Long = 0,
+) {
+    override fun toString(): String = "Passkey(rpId=$rpId, <redacted>)"
+}
+
 @Serializable
 data class WifiData(
     val ssid: String = "",
@@ -63,6 +87,13 @@ data class VaultEntry(
     val deletedAt: Long? = null,
     /** Last time a secret from this item was copied or autofilled (for "recently used" sorting). */
     val lastUsedAt: Long = 0,
+    // ---- schema 3 ----
+    /**
+     * Android package -> lowercase hex SHA-256 of its signing certificate, pinned the first time the
+     * user fills this item into that app. A different app reusing the package name is refused.
+     */
+    val appSignatures: Map<String, String> = emptyMap(),
+    val passkeys: List<Passkey> = emptyList(),
 ) {
     override fun toString(): String = "VaultEntry(id=$id, type=$type, title=<redacted>)"
 
@@ -82,8 +113,17 @@ data class VaultEntry(
         urls.forEach { append(it).append(' ') }
         tags.forEach { append(it).append(' ') }
         card?.let { append(it.holder).append(' ').append(Cards.brand(it.number).label) }
-        wifi?.let { append(it.ssid) }
+        wifi?.let { append(it.ssid).append(' ') }
+        passkeys.forEach { append(it.rpId).append(' ').append(it.userName).append(' ') }
     }.lowercase()
+
+    /** Returns a copy linked to an Android app, pinning its signing certificate. */
+    fun linkedToApp(packageName: String, signerSha256: String?, now: Long): VaultEntry {
+        val url = Matching.ANDROID_APP_SCHEME + packageName
+        val urls = if (urls.any { Matching.packageOf(it) == packageName }) urls else urls + url
+        val sigs = if (signerSha256 == null) appSignatures else appSignatures + (packageName to signerSha256.lowercase())
+        return copy(urls = urls, appSignatures = sigs, updatedAt = now)
+    }
 
     companion object {
         const val MAX_HISTORY = 10
@@ -110,7 +150,7 @@ data class VaultData(
     }
 
     companion object {
-        const val CURRENT_SCHEMA = 2
+        const val CURRENT_SCHEMA = 3
     }
 }
 

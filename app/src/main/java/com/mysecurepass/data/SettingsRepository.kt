@@ -108,7 +108,30 @@ class SettingsRepository(context: Context) {
         prefs.edit().remove("failedAttempts").remove("lockoutUntil").apply()
     }
 
+    // ---- Browsers the user chose to trust (not secret: package names and public cert hashes) ----
+
+    private val _trustedBrowsers = MutableStateFlow(loadTrustedBrowsers())
+
+    /** (package, lowercase hex SHA-256 of its signing certificate). */
+    val trustedBrowsersFlow: StateFlow<Set<Pair<String, String>>> = _trustedBrowsers.asStateFlow()
+
+    fun trustedBrowsers(): Set<Pair<String, String>> = _trustedBrowsers.value
+
+    fun trustBrowser(pkg: String, digest: String) = saveTrustedBrowsers(_trustedBrowsers.value.filterNot { it.first == pkg }.toSet() + (pkg to digest.lowercase()))
+
+    fun untrustBrowser(pkg: String) = saveTrustedBrowsers(_trustedBrowsers.value.filterNot { it.first == pkg }.toSet())
+
+    private fun loadTrustedBrowsers(): Set<Pair<String, String>> =
+        prefs.getStringSet(KEY_TRUSTED_BROWSERS, null).orEmpty()
+            .mapNotNull { s -> s.split('|').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toSet()
+
+    private fun saveTrustedBrowsers(set: Set<Pair<String, String>>) {
+        _trustedBrowsers.value = set
+        prefs.edit().putStringSet(KEY_TRUSTED_BROWSERS, set.map { "${it.first}|${it.second}" }.toSet()).apply()
+    }
+
     private companion object {
         const val KEY_GENERATOR = "generator"
+        const val KEY_TRUSTED_BROWSERS = "trustedBrowsers"
     }
 }

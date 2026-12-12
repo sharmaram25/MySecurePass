@@ -22,6 +22,38 @@ fun Context.findActivity(): FragmentActivity? {
 fun Context.canUseStrongBiometrics(): Boolean =
     BiometricManager.from(this).canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
+/**
+ * WebAuthn-style user verification without a key: a strong biometric or the device screen lock
+ * (Android 11+ allows combining them). Reports `(false, message)` when no screen lock is set up,
+ * and `(false, null)` when the user cancels.
+ */
+fun FragmentActivity.verifyUser(title: String, subtitle: String, onResult: (Boolean, String?) -> Unit) {
+    val authenticators = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    } else BIOMETRIC_STRONG
+    if (BiometricManager.from(this).canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+        onResult(false, "Set up a screen lock on this phone to use passkeys")
+        return
+    }
+    val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onResult(true, null)
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            val cancelled = errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                errorCode == BiometricPrompt.ERROR_USER_CANCELED || errorCode == BiometricPrompt.ERROR_CANCELED
+            onResult(false, if (cancelled) null else errString.toString())
+        }
+    })
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle(title)
+        .setSubtitle(subtitle)
+        .setAllowedAuthenticators(authenticators)
+        .apply { if (authenticators == BIOMETRIC_STRONG) setNegativeButtonText("Cancel") }
+        .setConfirmationRequired(false)
+        .build()
+    prompt.authenticate(info)
+}
+
 fun FragmentActivity.authenticateWithCipher(
     title: String,
     subtitle: String,

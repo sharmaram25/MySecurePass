@@ -4,4 +4,26 @@
     <string name="tile_label">New password</string>
     <string name="autofill_unlock">Unlock MySecurePass</string>
     <string name="autofill_search">Search MySecurePass</string>
+    <string name="autofill_password_only">Password only</string>
+
+    <!-- Quick Settings lock tile -->
+    <string name="tile_lock_label">Vault</string>
+    <string name="tile_lock_unlocked">Unlocked · tap to lock</string>
+    <string name="tile_lock_locked">Locked</string>
+    <string name="tile_lock_none">No vault yet</string>
+
+    <!-- Launcher shortcuts -->
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_search_long">Search vault</string>
+    <string name="shortcut_generate">Generate</string>
+    <string name="shortcut_generate_long">Generate a password</string>
+    <string name="shortcut_add">Add login</string>
+    <string name="shortcut_add_long">Add a login</string>
+    <string name="shortcut_lock">Lock</string>
+    <string name="shortcut_lock_long">Lock vault now</string>
+
+    <!-- Credential Manager (passkeys and passwords, Android 14+) -->
+    <string name="cm_unlock_action">Unlock MySecurePass</string>
+    <string name="cm_create_passkey_description">Passkey, stored encrypted in your vault</string>
+    <string name="cm_create_password_description">Password, stored encrypted in your vault</string>
 </resources>

@@ -89,12 +89,16 @@ fun EntryEditScreen(id: String?, newType: EntryType, onDone: () -> Unit) = Requi
     val type = existing?.type ?: newType
     val knownTags = remember(entries) { entries.allTags() }
 
+    // A 2FA setup link (otpauth://) handed over from a scanned QR code or a shared link.
+    val draftTotp = remember { if (existing == null) c.draftTotp.also { c.draftTotp = null } else null }
+    val draftParams = remember(draftTotp) { draftTotp?.let(com.mysecurepass.core.totp.Totp::parse) }
+
     // Plain remember (never rememberSaveable): secrets must not be written to saved instance state.
-    var title by remember { mutableStateOf(existing?.title.orEmpty()) }
-    var username by remember { mutableStateOf(existing?.username.orEmpty()) }
+    var title by remember { mutableStateOf(existing?.title ?: draftParams?.issuer.orEmpty()) }
+    var username by remember { mutableStateOf(existing?.username ?: draftParams?.account.orEmpty()) }
     var password by remember { mutableStateOf(existing?.password ?: c.draftPassword.orEmpty().also { c.draftPassword = null }) }
     var urls by remember { mutableStateOf(existing?.urls?.joinToString("\n").orEmpty()) }
-    var totp by remember { mutableStateOf(existing?.totp.orEmpty()) }
+    var totp by remember { mutableStateOf(existing?.totp ?: draftTotp.orEmpty()) }
     var notes by remember { mutableStateOf(existing?.notes.orEmpty()) }
     var tags by remember { mutableStateOf(existing?.tags.orEmpty()) }
     var tagInput by remember { mutableStateOf("") }

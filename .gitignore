@@ -6,6 +6,8 @@ build/
 *.jks
 *.keystore
 *.apk
+# The signed release, published at a stable path for download links.
+!/MySecurePass.apk
 *.aab
 captures/
 .externalNativeBuild/

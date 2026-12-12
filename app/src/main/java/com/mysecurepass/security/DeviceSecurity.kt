@@ -47,6 +47,37 @@ object DeviceSecurity {
         return paths.any { runCatching { File(it).exists() }.getOrDefault(false) }
     }
 
+    /** Google's hardware attestation root certificates (bundled; from developer.android.com). */
+    fun attestationRoots(context: Context): List<java.security.cert.X509Certificate> = runCatching {
+        context.resources.openRawResource(com.mysecurepass.R.raw.attestation_roots).use {
+            java.security.cert.CertificateFactory.getInstance("X.509").generateCertificates(it).filterIsInstance<java.security.cert.X509Certificate>()
+        }
+    }.getOrDefault(emptyList())
+
+    /** Whether MySecurePass is an enabled Credential Manager provider (Android 14+), or null below 14. */
+    fun credentialProviderEnabled(context: Context): Boolean? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        return runCatching {
+            context.getSystemService(android.credentials.CredentialManager::class.java)?.isEnabledCredentialProviderService(
+                android.content.ComponentName(context, com.mysecurepass.credentials.MspCredentialProviderService::class.java),
+            ) == true
+        }.getOrDefault(false)
+    }
+
+    /** Opens the system screen where the user picks passkey and password providers. */
+    fun openCredentialProviderSettings(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        runCatching { androidx.credentials.CredentialManager.create(context).createSettingsPendingIntent().send() }
+            .onFailure { runCatching { context.startActivity(android.content.Intent(Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    }
+
+    /** Days since a security patch level like `2026-11` or `2026-11-05`, or null if unparseable. */
+    fun patchAgeDays(patch: String?, now: Long = System.currentTimeMillis()): Long? {
+        val p = patch?.trim()?.takeIf { it.length >= 7 } ?: return null
+        val full = if (p.length == 7) "$p-01" else p.take(10)
+        val date = runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { isLenient = false }.parse(full) }.getOrNull() ?: return null
+        return (now - date.time) / 86_400_000L
+    }
 }
 
 data class SelfTestReport(

@@ -33,7 +33,8 @@ object PasswordHealth {
                 if (scoreOf(e.password) < 3) add(HealthIssue.WEAK)
                 if ((reuseCounts[e.password] ?: 0) > 1) add(HealthIssue.REUSED)
                 if (now - e.passwordChangedAt > YEAR_MS) add(HealthIssue.OLD)
-                if (e.totp.isBlank() && e.urls.isNotEmpty()) add(HealthIssue.MISSING_2FA)
+                // A passkey is phishing-resistant on its own, so it counts as strong second-factor coverage.
+                if (e.totp.isBlank() && e.passkeys.isEmpty() && e.urls.isNotEmpty()) add(HealthIssue.MISSING_2FA)
             }
             if (set.isNotEmpty()) issues[e.id] = set
         }

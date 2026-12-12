@@ -65,6 +65,16 @@ import com.mysecurepass.core.vault.HealthReport
 import com.mysecurepass.core.vault.active
 import com.mysecurepass.data.VaultState
 import com.mysecurepass.security.DeviceSecurity
+import android.os.Build
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.SystemSecurityUpdate
+import com.mysecurepass.core.security.KeyAttestation
+import com.mysecurepass.core.security.SecurityLevel
+import com.mysecurepass.core.security.VerifiedBootState
+import com.mysecurepass.security.ChainTrust
+import com.mysecurepass.security.DeviceAttestation
 import com.mysecurepass.security.HardwareLevel
 import com.mysecurepass.ui.canUseStrongBiometrics
 import com.mysecurepass.ui.components.ContentWidth
@@ -102,7 +112,7 @@ fun ago(ms: Long, now: Long = System.currentTimeMillis()): String {
     }
 }
 
-private enum class P { ENCRYPTION, KEYS, NETWORK, SCREEN_LOCK, INTEGRITY, USB, SCREENSHOTS, AUTOLOCK, CLIPBOARD, BACKUP, BIOMETRIC, AUTOFILL }
+private enum class P { ENCRYPTION, KEYS, NETWORK, SCREEN_LOCK, INTEGRITY, PATCH, OVERLAYS, USB, SCREENSHOTS, AUTOLOCK, CLIPBOARD, BACKUP, BIOMETRIC, AUTOFILL, PASSKEYS }
 
 private data class Protection(val id: P, val icon: ImageVector, val title: String, val summary: String, val status: Status, val weight: Int)
 
@@ -133,6 +143,31 @@ fun SecurityCenterScreen(
     val rooted = remember { DeviceSecurity.likelyRooted() }
     val adb = remember(refresh) { DeviceSecurity.usbDebuggingOn(context) }
     val autofill = remember(refresh) { DeviceSecurity.autofillEnabled(context) }
+    val passkeyProvider = remember(refresh) { DeviceSecurity.credentialProviderEnabled(context) }
+
+    // Hardware key attestation: boot state and patch level as reported by the secure hardware.
+    val attestation by c.attestation.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        if (c.attestation.value == null) {
+            c.attestation.value = withContext(Dispatchers.Default) { c.keystore.attest(DeviceSecurity.attestationRoots(context)) }
+        }
+    }
+    val rootOfTrust = attestation?.takeIf { it.trustworthy }?.record?.rootOfTrust
+    val (integritySummary, integrityStatus) = when {
+        rootOfTrust != null && !rootOfTrust.deviceLocked -> "Bootloader unlocked (hardware attested)" to Status.BAD
+        rootOfTrust != null && rootOfTrust.verifiedBootState != VerifiedBootState.VERIFIED -> "Boot ${rootOfTrust.verifiedBootState.label.lowercase()} (hardware attested)" to Status.BAD
+        rooted -> "Signs of root found" to Status.BAD
+        rootOfTrust != null -> "Verified boot · bootloader locked" to Status.GOOD
+        else -> "No signs of tampering" to Status.GOOD
+    }
+    val patchLevel = KeyAttestation.formatPatchLevel(attestation?.takeIf { it.trustworthy }?.record?.osPatchLevel) ?: Build.VERSION.SECURITY_PATCH
+    val patchAge = DeviceSecurity.patchAgeDays(patchLevel)
+    val patchStatus = when {
+        patchAge == null -> Status.INFO
+        patchAge > 365 -> Status.BAD
+        patchAge > 120 -> Status.WARN
+        else -> Status.GOOD
+    }
 
     val entries = (vaultState as? VaultState.Unlocked)?.entries
     val hasVault = vaultState !is VaultState.Empty
@@ -151,7 +186,16 @@ fun SecurityCenterScreen(
         Protection(P.KEYS, Icons.Outlined.Memory, "Key storage", hardware?.label ?: "Checking…", hwStatus, 2),
         Protection(P.NETWORK, Icons.Outlined.CloudOff, "Network access", if (noNetwork) "None, verified" else "Internet permission found", if (noNetwork) Status.GOOD else Status.BAD, 3),
         Protection(P.SCREEN_LOCK, Icons.Outlined.ScreenLockPortrait, "Phone screen lock", if (screenLock) "On" else "Not set", if (screenLock) Status.GOOD else Status.BAD, 3),
-        Protection(P.INTEGRITY, Icons.Outlined.AdminPanelSettings, "Device integrity", if (rooted) "Signs of root found" else "No signs of tampering", if (rooted) Status.BAD else Status.GOOD, 3),
+        Protection(P.INTEGRITY, Icons.Outlined.AdminPanelSettings, "Device integrity", integritySummary, integrityStatus, 3),
+        Protection(
+            P.PATCH, Icons.Outlined.SystemSecurityUpdate, "Security updates",
+            patchLevel?.let { lvl -> patchAge?.let { "$lvl · ${if (it < 31) "current" else "${it / 30} months old"}" } ?: lvl } ?: "Unknown", patchStatus, 1,
+        ),
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Protection(P.OVERLAYS, Icons.Outlined.Layers, "Overlay protection", "Other apps can't draw over this app", Status.GOOD, 1)
+        } else {
+            Protection(P.OVERLAYS, Icons.Outlined.Layers, "Overlay protection", "Needs Android 12", Status.INFO, 0)
+        },
         Protection(P.USB, Icons.Outlined.BugReport, "USB debugging", if (adb) "On" else "Off", if (adb) Status.WARN else Status.GOOD, 1),
         Protection(P.SCREENSHOTS, Icons.Outlined.VisibilityOff, "Screenshot protection", if (settings.blockScreenshots) "On" else "Off", if (settings.blockScreenshots) Status.GOOD else Status.WARN, 2),
         Protection(
@@ -167,7 +211,11 @@ fun SecurityCenterScreen(
             if (settings.lastBackupAt == 0L) "Never backed up" else "Last ${ago(settings.lastBackupAt)}", backupStatus, 2,
         ),
         Protection(P.BIOMETRIC, Icons.Outlined.Fingerprint, "Biometric unlock", if (bio) "On" else "Off", if (bio) Status.GOOD else Status.INFO, 0),
-        Protection(P.AUTOFILL, Icons.Outlined.PhonelinkLock, "Autofill", if (autofill) "On" else "Off", if (autofill) Status.GOOD else Status.INFO, 0),
+        Protection(P.AUTOFILL, Icons.Outlined.PhonelinkLock, "Autofill", if (autofill) "On, phishing-resistant" else "Off", if (autofill) Status.GOOD else Status.INFO, 0),
+    ) + listOfNotNull(
+        passkeyProvider?.let { on ->
+            Protection(P.PASSKEYS, Icons.Outlined.Key, "Passkeys & passwords", if (on) "MySecurePass is a provider" else "Off", if (on) Status.GOOD else Status.INFO, 0)
+        },
     )
     val scored = protections.filter { it.weight > 0 && it.status != Status.INFO }
     val protectionScore = scored.sumOf { it.weight * when (it.status) { Status.GOOD -> 1.0; Status.WARN -> 0.5; else -> 0.0 } } / scored.sumOf { it.weight }.toDouble() * 100
@@ -269,7 +317,7 @@ fun SecurityCenterScreen(
     open?.let { id ->
         protections.firstOrNull { it.id == id }?.let { p ->
             ProtectionSheet(
-                p, hardware = hardware, rooted = rooted, hasVault = hasVault,
+                p, hardware = hardware, rooted = rooted, hasVault = hasVault, attestation = attestation,
                 onDismiss = { open = null }, onHowItWorks = { open = null; onHowItWorks() }, onSelfTest = { open = null; onSelfTest() },
                 onOpenVault = { open = null; onOpenVault() },
             )
@@ -301,6 +349,7 @@ private fun ProtectionSheet(
     hardware: HardwareLevel?,
     rooted: Boolean,
     hasVault: Boolean,
+    attestation: DeviceAttestation?,
     onDismiss: () -> Unit,
     onHowItWorks: () -> Unit,
     onSelfTest: () -> Unit,
@@ -375,16 +424,37 @@ private fun ProtectionSheet(
                     body(if (p.status == Status.GOOD) "Your phone requires a PIN, pattern, password or biometric to open, which also lets Android bind keys to you." else "Anyone holding your phone can open it, and Android can't fully protect app keys without a screen lock. Set a PIN or password.")
                     if (p.status != Status.GOOD) action("Set a screen lock") { openSystem(Settings.ACTION_SECURITY_SETTINGS) }
                 }
-                P.INTEGRITY -> body(
-                    if (rooted) "This phone shows signs of being rooted or running a modified system. Other apps with root access could bypass Android's isolation and read app memory. Consider keeping your vault on an unmodified phone."
-                    else "No signs of root access or a test-signed system were found. This check is a best-effort heuristic; deliberately hidden root can't be detected by any app.",
+                P.INTEGRITY -> {
+                    body(
+                        when {
+                            p.status == Status.BAD && attestation?.trustworthy == true && attestation.record?.rootOfTrust?.let { !it.deviceLocked || it.verifiedBootState != VerifiedBootState.VERIFIED } == true ->
+                                "Your phone's secure hardware reports that the system isn't the one its maker signed, or that the bootloader is unlocked. Modified systems can bypass Android's app isolation. Consider keeping your vault on an unmodified phone."
+                            rooted -> "This phone shows signs of being rooted or running a modified system. Other apps with root access could bypass Android's isolation and read app memory. Consider keeping your vault on an unmodified phone."
+                            attestation?.trustworthy == true -> "Checked by hardware key attestation: the phone's secure hardware signed a statement about how it booted, and the signature chain leads to Google's attestation root. Root-hiding tools can't forge this."
+                            else -> "No signs of root access or a test-signed system were found. This check is a best-effort heuristic; deliberately hidden root can't be detected by any app."
+                        },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    AttestationDetails(attestation)
+                }
+                P.PATCH -> {
+                    body("Security updates fix vulnerabilities that could let malware escape its sandbox. Phones more than a few months behind are easier to attack. The level shown comes from the secure hardware when available.")
+                    action("Check for updates") { openSystem(Settings.ACTION_DEVICE_INFO_SETTINGS) }
+                }
+                P.OVERLAYS -> body(
+                    if (p.status == Status.GOOD) "While MySecurePass is on screen, Android hides other apps' floating windows. A malicious overlay can't cover a button to trick you into tapping \"Export\" or \"Delete\" (tapjacking)."
+                    else "Android 12 and newer let apps hide other apps' floating windows. On this version, avoid granting \"display over other apps\" to apps you don't trust.",
                 )
+                P.PASSKEYS -> {
+                    body("On Android 14 and newer, MySecurePass can create and use passkeys and passwords through the system's sign-in sheet, in apps and browsers. Passkeys can't be phished: they only work on the site that created them.")
+                    action(if (p.status == Status.GOOD) "Manage providers" else "Turn on") { DeviceSecurity.openCredentialProviderSettings(context) }
+                }
                 P.USB -> {
                     body(if (p.status == Status.GOOD) "USB debugging is off, so a connected computer can't control this phone." else "A computer connected by USB could install apps or read data from this phone. Turn it off unless you're developing.")
                     if (p.status != Status.GOOD) action("Open developer options") { openSystem(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }
                 }
                 P.SCREENSHOTS -> {
-                    body("Stops screenshots and screen recording, and hides the app's content in the recent apps view.")
+                    body("Stops screenshots and screen recording, and hides the app's content in the recent apps view. If you turn this off, Android 15+ still lets MySecurePass mask every secret while a recording is running, and Android 14+ screenshots are noted in the access log.")
                     Spacer(Modifier.height(8.dp))
                     ToggleRow("Block screenshots", settings.blockScreenshots, { v -> c.settings.update { it.copy(blockScreenshots = v) } })
                 }
@@ -421,7 +491,7 @@ private fun ProtectionSheet(
                     )
                 }
                 P.AUTOFILL -> {
-                    body("Fill your logins into apps and browsers, and save new ones as you sign up. Credentials are only offered to the matching app or website.")
+                    body("Fill your logins into apps and browsers, and save new ones as you sign up. Websites are only trusted when a verified browser reports them, and apps are pinned to their signing certificate, so a look-alike app can't receive your passwords.")
                     action(if (p.status == Status.GOOD) "Change autofill service" else "Turn on autofill") {
                         openSystem(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.parse("package:${context.packageName}"))
                     }
@@ -431,3 +501,40 @@ private fun ProtectionSheet(
     }
 }
 
+
+/** The raw facts from hardware key attestation, for the curious and the sceptical. */
+@Composable
+private fun AttestationDetails(a: DeviceAttestation?) {
+    @Composable
+    fun row(label: String, value: String, status: Status) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.labelLarge, color = statusColor(status))
+    }
+    Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("HARDWARE ATTESTATION", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
+        when {
+            a == null -> row("Status", "Checking…", Status.INFO)
+            a.record == null -> row("Status", a.error ?: "Unavailable", Status.INFO)
+            else -> {
+                val r = a.record
+                row(
+                    "Certificate chain",
+                    when (a.trust) { ChainTrust.GOOGLE -> "Google root"; ChainTrust.UNKNOWN_ROOT -> "Unknown root"; ChainTrust.BROKEN -> "Invalid"; ChainTrust.NONE -> "None" },
+                    when (a.trust) { ChainTrust.GOOGLE -> Status.GOOD; ChainTrust.UNKNOWN_ROOT -> Status.WARN; else -> Status.BAD },
+                )
+                row("Fresh challenge", if (a.challengeMatches) "Matched" else "Mismatch", if (a.challengeMatches) Status.GOOD else Status.BAD)
+                row("Attested by", r.attestationSecurityLevel.label, if (r.attestationSecurityLevel == SecurityLevel.SOFTWARE) Status.WARN else Status.GOOD)
+                r.rootOfTrust?.let { rot ->
+                    row("Verified boot", rot.verifiedBootState.label, if (rot.verifiedBootState == VerifiedBootState.VERIFIED) Status.GOOD else Status.BAD)
+                    row("Bootloader", if (rot.deviceLocked) "Locked" else "Unlocked", if (rot.deviceLocked) Status.GOOD else Status.BAD)
+                }
+                KeyAttestation.formatPatchLevel(r.osPatchLevel)?.let { row("OS patch level", it, Status.INFO) }
+                KeyAttestation.formatPatchLevel(r.vendorPatchLevel)?.let { row("Vendor patch level", it, Status.INFO) }
+                Text(
+                    "Revocation of leaked attestation keys can't be checked without the internet.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp),
+                )
+            }
+        }
+    }
+}

@@ -5,7 +5,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import com.mysecurepass.core.security.AttestationRecord
+import com.mysecurepass.core.security.KeyAttestation
+import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.cert.X509Certificate
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -26,6 +30,35 @@ enum class HardwareLevel(val label: String, val detail: String) {
     TEE("Secure hardware (TEE)", "Isolated Trusted Execution Environment"),
     SOFTWARE("Software only", "This device has no hardware key storage"),
     UNKNOWN("Unknown", "The device did not report its key storage"),
+}
+
+/** How far an attestation certificate chain can be trusted. */
+enum class ChainTrust {
+    /** Every signature checks out and the root is one of Google's hardware attestation roots. */
+    GOOGLE,
+
+    /** Valid signatures, but an unknown root (often a software or non-Play device). Not proof of hardware. */
+    UNKNOWN_ROOT,
+
+    /** A signature doesn't verify. */
+    BROKEN,
+
+    /** No chain at all. */
+    NONE,
+}
+
+/** Result of [KeystoreManager.attest]. */
+class DeviceAttestation(
+    val record: AttestationRecord?,
+    val trust: ChainTrust,
+    /** The fresh random challenge came back: this attestation was made just now, not replayed. */
+    val challengeMatches: Boolean,
+    val error: String?,
+) {
+    /** Hardware-backed, Google-rooted, fresh: the boot-state fields can be believed. */
+    val trustworthy: Boolean
+        get() = trust == ChainTrust.GOOGLE && challengeMatches &&
+            record?.attestationSecurityLevel.let { it == com.mysecurepass.core.security.SecurityLevel.TRUSTED_ENVIRONMENT || it == com.mysecurepass.core.security.SecurityLevel.STRONGBOX }
 }
 
 class KeystoreManager {
@@ -91,6 +124,47 @@ class KeystoreManager {
             deleteKey(PROBE_ALIAS)
         }
     }.getOrDefault(false)
+
+    /**
+     * Hardware key attestation: asks the secure hardware to certify a fresh key together with the
+     * device's boot state, then checks the certificate chain up to Google's attestation root.
+     *
+     * Unlike file-based root checks, this comes from the TEE/StrongBox and is signed by keys an app
+     * (or root-hiding tool) can't forge, as long as the chain ends at a Google root. Revocation
+     * can't be checked offline; a revoked (leaked) attestation key would still verify here.
+     */
+    fun attest(trustedRoots: List<X509Certificate>): DeviceAttestation {
+        val challenge = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        return try {
+            val spec = KeyGenParameterSpec.Builder(ATTEST_ALIAS, KeyProperties.PURPOSE_SIGN)
+                .setAlgorithmParameterSpec(java.security.spec.ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setAttestationChallenge(challenge)
+                .build()
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE).run { initialize(spec); generateKeyPair() }
+            val chain = keyStore.getCertificateChain(ATTEST_ALIAS).orEmpty().filterIsInstance<X509Certificate>()
+            val ext = chain.firstOrNull()?.getExtensionValue(KeyAttestation.OID)
+                ?: return DeviceAttestation(null, ChainTrust.NONE, false, "This device doesn't provide key attestation")
+            val record = KeyAttestation.parseExtensionValue(ext)
+            DeviceAttestation(record, chainTrust(chain, trustedRoots), record.challenge.contentEquals(challenge), null)
+        } catch (e: Exception) {
+            DeviceAttestation(null, ChainTrust.NONE, false, "Attestation unavailable: ${e.javaClass.simpleName}")
+        } finally {
+            deleteKey(ATTEST_ALIAS)
+        }
+    }
+
+    private fun chainTrust(chain: List<X509Certificate>, roots: List<X509Certificate>): ChainTrust {
+        if (chain.size < 2) return ChainTrust.BROKEN
+        val signaturesValid = runCatching {
+            for (i in 0 until chain.lastIndex) chain[i].verify(chain[i + 1].publicKey)
+            chain.last().verify(chain.last().publicKey)
+            true
+        }.getOrDefault(false)
+        if (!signaturesValid) return ChainTrust.BROKEN
+        val rootKey = chain.last().publicKey.encoded
+        return if (roots.any { it.publicKey.encoded.contentEquals(rootKey) }) ChainTrust.GOOGLE else ChainTrust.UNKNOWN_ROOT
+    }
 
     /** Cipher for enrolling biometrics; must be authorised through BiometricPrompt before use. */
     fun biometricEncryptCipher(): Cipher {
@@ -162,6 +236,7 @@ class KeystoreManager {
         private const val DEVICE_ALIAS = "msp_device_v1"
         private const val BIO_ALIAS = "msp_biometric_v1"
         private const val PROBE_ALIAS = "msp_probe"
+        private const val ATTEST_ALIAS = "msp_attest"
         const val IV_BYTES = 12
     }
 }

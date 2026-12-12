@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -160,6 +161,15 @@ private fun VaultList(
     val settings by c.settings.settings.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<Filter>(Filter.All) }
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // "Search" launcher shortcut or a link shared from another app: prefill and focus the search box.
+    val requestedQuery by c.vaultQuery.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(requestedQuery) {
+        val q = requestedQuery ?: return@LaunchedEffect
+        c.vaultQuery.value = null
+        query = q; filter = Filter.All
+        if (q.isEmpty()) runCatching { kotlinx.coroutines.delay(150); searchFocus.requestFocus() }
+    }
     var sortMenu by remember { mutableStateOf(false) }
     var quick by remember { mutableStateOf<VaultEntry?>(null) }
     var addSheet by remember { mutableStateOf(false) }
@@ -216,7 +226,7 @@ private fun VaultList(
                             leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true,
                             shape = CircleShape, colors = fieldColors(),
                             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(searchFocus),
                         )
                         Spacer(Modifier.height(12.dp))
                         Row(

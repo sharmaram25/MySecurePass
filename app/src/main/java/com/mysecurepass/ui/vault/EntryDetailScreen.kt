@@ -139,6 +139,7 @@ fun EntryDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit) = Requ
 
     var showHistory by remember { mutableStateOf(false) }
     var showQr by remember { mutableStateOf(false) }
+    var removePasskey by remember { mutableStateOf<com.mysecurepass.core.vault.Passkey?>(null) }
 
     fun copy(label: String, value: String, sensitive: Boolean = true) {
         haptic(HapticFeedbackType.LongPress)
@@ -191,7 +192,28 @@ fun EntryDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit) = Requ
                         if (entry.totp.isNotBlank()) { divider(); TotpRow(entry.totp) { copy("Code", it) } }
                         entry.urls.forEach { url ->
                             divider()
-                            FieldRow(if (Matching.packageOf(url) != null) "App" else "Website", null) { Text(Matching.packageOf(url) ?: url, style = MaterialTheme.typography.bodyLarge) }
+                            val pkg = Matching.packageOf(url)
+                            FieldRow(if (pkg != null) "App" else "Website", null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(pkg ?: url, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f, fill = false))
+                                    // Pinned: only an app signed with the same certificate will ever be offered this login.
+                                    if (pkg != null && pkg in entry.appSignatures) { Spacer(Modifier.width(8.dp)); Badge("Pinned", Msp.extra.strong) }
+                                }
+                            }
+                        }
+                        entry.passkeys.forEach { pk ->
+                            divider()
+                            FieldRow("Passkey", null, trailing = {
+                                IconButton(onClick = { removePasskey = pk }) {
+                                    Icon(Icons.Outlined.DeleteOutline, "Remove passkey", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }) {
+                                Text(pk.userName.ifEmpty { pk.userDisplayName }.ifEmpty { "Account" }, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "${pk.rpId} · created ${formatDate(pk.createdAt)}" + if (pk.lastUsedAt > 0) " · used ${formatDate(pk.lastUsedAt)}" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                     EntryType.CARD -> entry.card?.let { card ->
@@ -274,6 +296,22 @@ fun EntryDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit) = Requ
         }
     }
 
+    removePasskey?.let { pk ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { removePasskey = null },
+            title = { Text("Remove passkey?") },
+            text = { Text("You won't be able to sign in to ${pk.rpId} with this passkey any more. Make sure you have another way to sign in, then remove it from your account settings on ${pk.rpId} too.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    removePasskey = null
+                    c.appScope.launch { c.vault.upsert(entry.copy(passkeys = entry.passkeys.filterNot { it.credentialId == pk.credentialId }, updatedAt = System.currentTimeMillis())) }
+                    message("Passkey removed")
+                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { removePasskey = null }) { Text("Cancel") } },
+        )
+    }
+
     if (showQr) entry.wifi?.let { w ->
         QrDialog(
             entry.password, initialSsid = w.ssid,
@@ -286,7 +324,8 @@ fun EntryDetailScreen(id: String, onBack: () -> Unit, onEdit: () -> Unit) = Requ
 /** A minimal, premium rendering of a payment card. The number is masked unless tapped. */
 @Composable
 private fun CardVisual(title: String, holder: String, number: String, expiry: String) {
-    var reveal by remember { mutableStateOf(false) }
+    var revealToggle by remember { mutableStateOf(false) }
+    val reveal = revealToggle && !com.mysecurepass.ui.components.rememberScreenRecording()
     val brand = Cards.brand(number)
     val base = Msp.extra.digit
     Box(
@@ -294,7 +333,7 @@ private fun CardVisual(title: String, holder: String, number: String, expiry: St
             .clip(RoundedCornerShape(22.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF15161B), Color(0xFF23252E), base.copy(alpha = 0.35f))))
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
-            .clickable { reveal = !reveal }
+            .clickable { revealToggle = !revealToggle }
             .padding(22.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = 0.9f), modifier = Modifier.align(Alignment.TopStart))
@@ -323,7 +362,12 @@ private fun TotpRow(secret: String, onCopy: (String) -> Unit) {
     val code = remember(params, now / 1000 / params.periodSeconds) { Totp.code(params, now) }
     val remaining = Totp.secondsRemaining(params, now)
     val progress by animateFloatAsState(remaining / params.periodSeconds.toFloat(), tween(900), label = "totp")
-    val grouped = if (code.length == 6) code.substring(0, 3) + " " + code.substring(3) else code
+    val recording = com.mysecurepass.ui.components.rememberScreenRecording()
+    val grouped = when {
+        recording -> "•".repeat(code.length)
+        code.length == 6 -> code.substring(0, 3) + " " + code.substring(3)
+        else -> code
+    }
     FieldRow("One-time code" + (params.issuer?.let { " · $it" } ?: ""), { onCopy(code) }, trailing = {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(end = 4.dp)) {
             CircularProgressIndicator(

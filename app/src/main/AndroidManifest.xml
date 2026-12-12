@@ -4,14 +4,38 @@
 
     <!--
       Privacy by construction: this app requests NO network permission.
-      It cannot send data anywhere. Only the permissions below are used.
+      It cannot send data anywhere. Only the permissions below are used, all granted at install
+      time and none of them able to move data off the device.
     -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Android 12+: hide other apps' overlays above our windows (tapjacking defence). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- Android 14+: be told when a screenshot is taken (logged; only possible if the user allows screenshots). -->
+    <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+    <!-- Android 15+: be told when our window is being screen-recorded, to mask secrets. -->
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
 
     <!-- Belt and braces: strip INTERNET even if a library tries to merge it in. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+
+    <!--
+      Package visibility (Android 11+): to read the signing certificate of an app asking to be
+      autofilled, and to tell browsers apart from other apps. Narrow intent queries, not
+      QUERY_ALL_PACKAGES.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
 
     <application
         android:name=".MspApp"
@@ -37,10 +61,32 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 2FA setup links: a QR code scanned with the camera app, or a link on a website. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="otpauth" android:host="totp" />
+            </intent-filter>
+            <!-- Share a link (find its login) or a 2FA setup key from any app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <activity
             android:name=".autofill.AutofillActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MySecurePass"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".credentials.CredentialActivity"
+            android:enabled="@bool/credential_provider_enabled"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -60,6 +106,23 @@
                 android:resource="@xml/autofill_service" />
         </service>
 
+        <!-- Android 14+ passkey and password provider for Credential Manager. -->
+        <service
+            android:name=".credentials.MspCredentialProviderService"
+            android:enabled="@bool/credential_provider_enabled"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE"
+            tools:targetApi="34">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/credential_provider" />
+        </service>
+
         <service
             android:name=".tile.GenerateTileService"
             android:exported="true"
@@ -72,6 +135,24 @@
             <meta-data
                 android:name="android.service.quicksettings.ACTIVE_TILE"
                 android:value="false" />
+        </service>
+
+        <!-- Lock the vault from anywhere. Not an "active" tile, so it's re-read every time the panel opens. -->
+        <service
+            android:name=".tile.LockTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_lock"
+            android:label="@string/tile_lock_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
         </service>
     </application>
 </manifest>

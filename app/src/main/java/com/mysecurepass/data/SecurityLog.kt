@@ -25,6 +25,13 @@ enum class SecurityEvent(val label: String, val alert: Boolean = false) {
     CSV_EXPORTED("Plaintext CSV exported", alert = true),
     SELF_DESTRUCT("Vault erased after too many failed attempts", alert = true),
     VAULT_DELETED("Vault deleted"),
+    AUTOFILL_BLOCKED("Autofill refused: an app's signature didn't match the one saved", alert = true),
+    APP_LINKED("Login linked to an app (signature pinned)"),
+    BROWSER_TRUSTED("Browser trusted for autofill"),
+    PASSKEY_CREATED("Passkey created"),
+    PASSKEY_USED("Signed in with a passkey"),
+    PASSKEY_REFUSED("Passkey request refused: site didn't match the browser", alert = true),
+    SCREENSHOT_TAKEN("Screenshot taken while the app was open", alert = true),
 }
 
 @Serializable
@@ -47,6 +54,13 @@ class SecurityLog(context: Context) {
         val next = (listOf(LogEntry(event, at)) + _entries.value).take(MAX)
         _entries.value = next
         prefs.edit().putString(KEY, json.encodeToString(serializer, next)).apply()
+    }
+
+    /** Records [event] unless the same event was already logged within [withinMs] (for noisy sources like autofill). */
+    @Synchronized
+    fun recordThrottled(event: SecurityEvent, withinMs: Long = 60_000, at: Long = System.currentTimeMillis()) {
+        if (_entries.value.any { it.event == event && at - it.at in 0 until withinMs }) return
+        record(event, at)
     }
 
     /** Last successful unlock before the current session. */

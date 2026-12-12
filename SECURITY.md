@@ -21,7 +21,9 @@ In scope:
 
 - The vault format and cryptography (`core/src/main/kotlin/com/mysecurepass/core/vault`)
 - Key handling, the Android Keystore and biometric unlock
-- The Autofill service: any way to fill credentials into the wrong app or site
+- The Autofill service: any way to fill credentials into the wrong app or site, including bypassing the trusted-browser check or the app-signature pin
+- The Credential Manager provider: any way to obtain a passkey assertion or password for a relying party other than the one requested, or without user verification
+- Key attestation parsing and certificate-chain verification
 - Data leaks through the clipboard, screenshots, logs, backups or memory
 - Anything that could make the app send data off the device
 

@@ -32,6 +32,9 @@ import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.PhonelinkLock
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -274,6 +277,12 @@ fun HowItWorksScreen(onBack: () -> Unit) {
             "The encrypted file is wrapped again by a key inside your phone's secure hardware (TEE or StrongBox). That key can't be extracted, so a copied vault file is useless on any other device."),
         Layer(Icons.Outlined.Shield, "Unlocked only in memory",
             "When you unlock, your data is decrypted into memory only. Auto-lock wipes the key when you leave the app or turn off the screen."),
+        Layer(Icons.Outlined.PhonelinkLock, "Filled only into the real app or site",
+            "Autofill believes a website only when a verified browser reports it, because any app can claim to be your bank. Apps are pinned to their signing certificate the first time you use them, so a look-alike app is refused."),
+        Layer(Icons.Outlined.Fingerprint, "Passkeys that can't be phished",
+            "On Android 14 and newer, passkeys are created and signed right here with ECDSA P-256. Each one only works for the site that made it, and the browser proves which site that is."),
+        Layer(Icons.Outlined.VisibilityOff, "Guarded screen",
+            "Screenshots and recordings are blocked by default, other apps' overlays are hidden so they can't trick your taps, and secrets are masked automatically if a recording starts."),
         Layer(Icons.Outlined.CloudOff, "Nothing leaves your device",
             "The app has no internet permission at all, and you can verify that in the Security tab. No accounts, analytics, ads or cloud sync. Backups happen only when you export one."),
     )

@@ -1,8 +1,7 @@
 package com.mysecurepass
 
-import android.os.Build
+import android.content.Intent
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +17,8 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysecurepass.data.ThemeMode
 import com.mysecurepass.data.VaultState
+import com.mysecurepass.security.ScreenGuard
+import com.mysecurepass.system.AppShortcuts
 import com.mysecurepass.ui.AppRoot
 import com.mysecurepass.ui.theme.MspTheme
 
@@ -28,8 +29,9 @@ class MainActivity : FragmentActivity() {
         // System splash until the first frame; held while the vault state is being determined.
         installSplashScreen().setKeepOnScreenCondition { container.vault.state.value is VaultState.Loading }
         // Secure by default before the first frame is drawn; settings may relax it below.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        ScreenGuard.install(this)
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle()
@@ -44,7 +46,7 @@ class MainActivity : FragmentActivity() {
                     navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark },
                 )
             }
-            LaunchedEffect(settings.blockScreenshots) { applySecureFlag(settings.blockScreenshots) }
+            LaunchedEffect(settings.blockScreenshots) { ScreenGuard.setSecure(this@MainActivity, settings.blockScreenshots) }
 
             MspTheme(darkTheme = dark, dynamicColor = settings.dynamicColor) {
                 // Root surface: guarantees every screen inherits the theme's background AND text colour.
@@ -56,9 +58,18 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun applySecureFlag(secure: Boolean) {
-        if (secure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(!secure)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Launcher shortcuts, otpauth:// links and shared text. Acted on only after the vault is unlocked. */
+    private fun handleIntent(intent: Intent?) {
+        AppShortcuts.reportUsed(this, intent?.action)
+        if (intent?.action == AppShortcuts.ACTION_LOCK) {
+            container.lockAll()
+            return
+        }
+        AppShortcuts.parse(intent)?.let { container.pendingAction.value = it }
     }
 }

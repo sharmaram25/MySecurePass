@@ -80,6 +80,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysecurepass.container
 import com.mysecurepass.core.strength.Rating
 import com.mysecurepass.ui.theme.ExtraColors
 import com.mysecurepass.ui.theme.MonoFamily
@@ -98,6 +101,13 @@ fun rememberHaptic(): (HapticFeedbackType) -> Unit {
     val haptic = LocalHapticFeedback.current
     val enabled = LocalHapticsEnabled.current
     return remember(haptic, enabled) { { type -> if (enabled) haptic.performHapticFeedback(type) } }
+}
+
+/** True while this app's window is visible in a screen recording (Android 15+). Secrets must be masked. */
+@Composable
+fun rememberScreenRecording(): Boolean {
+    val recording by LocalContext.current.container.screenRecording.collectAsStateWithLifecycle()
+    return recording
 }
 
 // ---- Layout --------------------------------------------------------------------------------
@@ -186,11 +196,13 @@ fun SecretText(
 ) {
     val extra = Msp.extra
     val base = MaterialTheme.colorScheme.onSurface
-    val text = remember(value, visible, extra, base) {
-        if (visible) colorize(value, extra, base) else AnnotatedString("•".repeat(value.length.coerceAtMost(24)))
+    // Never shown while the screen is being recorded (Android 15+ tells us), whatever the toggle says.
+    val shown = visible && !rememberScreenRecording()
+    val text = remember(value, shown, extra, base) {
+        if (shown) colorize(value, extra, base) else AnnotatedString("•".repeat(value.length.coerceAtMost(24)))
     }
     Text(
-        text, modifier = modifier.semantics { contentDescription = if (visible) value else "Hidden secret" },
+        text, modifier = modifier.semantics { contentDescription = if (shown) value else "Hidden secret" },
         style = style, textAlign = textAlign, maxLines = maxLines,
     )
 }
@@ -435,7 +447,8 @@ fun SecretField(
     monospace: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    var visible by rememberSaveable { mutableStateOf(initiallyVisible) }
+    var visibleToggle by rememberSaveable { mutableStateOf(initiallyVisible) }
+    val visible = visibleToggle && !rememberScreenRecording()
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -453,7 +466,7 @@ fun SecretField(
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 trailing?.invoke()
-                IconButton(onClick = { visible = !visible }) {
+                IconButton(onClick = { visibleToggle = !visibleToggle }) {
                     Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (visible) "Hide" else "Show")
                 }
             }

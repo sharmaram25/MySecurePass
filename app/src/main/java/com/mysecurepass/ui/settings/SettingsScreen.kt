@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.PhonelinkLock
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FileUpload
@@ -106,9 +108,12 @@ fun SettingsScreen(onAccessLog: () -> Unit) {
     var dialog by remember { mutableStateOf(Dialog.NONE) }
     var pendingImport by remember { mutableStateOf<ByteArray?>(null) }
     var autofillOn by remember { mutableStateOf(false) }
+    var passkeysOn by remember { mutableStateOf<Boolean?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         autofillOn = context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true
+        passkeysOn = com.mysecurepass.security.DeviceSecurity.credentialProviderEnabled(context)
     }
+    val trustedBrowsers by c.settings.trustedBrowsersFlow.collectAsStateWithLifecycle()
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri != null) scope.launch {
@@ -215,7 +220,30 @@ fun SettingsScreen(onAccessLog: () -> Unit) {
                         runCatching { context.startActivity(intent) }.onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } }
                     },
                 )
+                passkeysOn?.let { on ->
+                    Hairline()
+                    NavRow(
+                        Icons.Outlined.Key, "Passkeys & passwords",
+                        if (on) "Offered in the system sign-in sheet" else "Off. Tap to add MySecurePass as a provider",
+                        trailing = if (on) "On" else null,
+                        onClick = { com.mysecurepass.security.DeviceSecurity.openCredentialProviderSettings(context) },
+                    )
+                }
+                trustedBrowsers.forEach { (pkg, _) ->
+                    Hairline()
+                    NavRow(
+                        Icons.Outlined.Public, com.mysecurepass.security.AppIdentity.label(context, pkg),
+                        "Trusted browser (certificate pinned). Tap to stop trusting.",
+                        onClick = { c.settings.untrustBrowser(pkg); message("Stopped trusting ${com.mysecurepass.security.AppIdentity.label(context, pkg)}") },
+                    )
+                }
             }
+            Text(
+                "In Chrome, also turn on Settings › Autofill services › \"Autofill using another service\". " +
+                    "Websites are only filled when a verified browser reports them, so an app can't impersonate a site.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 10.dp),
+            )
 
             // ---- Backup & data ----
             if (hasVault) {
